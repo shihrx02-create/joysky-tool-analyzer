@@ -54,6 +54,7 @@ st.sidebar.warning("""
 def analyze_drawing(api_key, base64_image):
     """使用 Google Gemini 2.0 Flash 分析工程圖"""
     import time
+    import re
     
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel('gemini-2.0-flash')
@@ -99,9 +100,48 @@ def analyze_drawing(api_key, base64_image):
                 }
             ])
             
-            clean_json = response.text.replace("```json", "").replace("```", "").strip()
-            return json.loads(clean_json)
+            # 改進的 JSON 提取
+            response_text = response.text.strip()
             
+            # 方法 1：直接提取 JSON 代碼塊
+            json_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', response_text)
+            if json_match:
+                clean_json = json_match.group(1).strip()
+            else:
+                # 方法 2：尋找 { ... } 的 JSON 物件
+                json_start = response_text.find('{')
+                json_end = response_text.rfind('}')
+                if json_start != -1 and json_end != -1:
+                    clean_json = response_text[json_start:json_end+1]
+                else:
+                    clean_json = response_text
+            
+            # 嘗試解析 JSON
+            result = json.loads(clean_json)
+            
+            # 驗證回傳格式
+            if "material" not in result or "processes" not in result:
+                raise ValueError("JSON 缺少必要欄位：material 或 processes")
+            
+            # 確保 processes 是列表
+            if not isinstance(result["processes"], list):
+                result["processes"] = [result["processes"]]
+            
+            # 確保每個 process 有必要欄位
+            for proc in result["processes"]:
+                if "name" not in proc:
+                    proc["name"] = "未知工序"
+                if "diameter" not in proc:
+                    proc["diameter"] = 0
+                if "notes" not in proc:
+                    proc["notes"] = ""
+            
+            return result
+            
+        except json.JSONDecodeError as e:
+            error_msg = str(e)
+            st.error(f"❌ JSON 解析失敗：{error_msg}\n\nAI 回應：{response_text[:500]}")
+            return None
         except Exception as e:
             error_msg = str(e)
             if "429" in error_msg or "Resource exhausted" in error_msg:
